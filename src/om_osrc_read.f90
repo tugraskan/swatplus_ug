@@ -42,6 +42,7 @@
         do iom_osrc = 1, imax
           read (107,*,iostat=eof) om_osrc_name(iom_osrc), osrc_om(iom_osrc)
         end do
+        exit
       end do
       end if
       

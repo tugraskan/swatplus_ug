@@ -232,9 +232,8 @@
             end do
           end if
           
-          !! zero irrigation data here in case water allocation is used
-          irrig(:)%runoff = 0.
-          irrig(:)%applied = 0.
+          !! zero irrigation demand here in case water allocation is used
+          !! irrig%applied and irrig%runoff are zeroed in hru_control after they are used
           irrig(:)%eff = 0.
           irrig(:)%demand = 0.
           

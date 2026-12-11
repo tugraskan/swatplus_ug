@@ -66,6 +66,7 @@
       end if    !! daily print
 
       !! monthly print
+      if (time%end_mo == 1 .or. time%end_yr == 1) then
       !! sum monthly POD and POR organic-mineral for yearly
       pouy_met(ipou)%duty_tot%duty = pouy_met(ipou)%duty_tot%duty + poum_met(ipou)%duty_tot%duty
       pouy_met(ipou)%duty_tot%deliv = pouy_met(ipou)%duty_tot%deliv + poum_met(ipou)%duty_tot%deliv
@@ -80,7 +81,6 @@
         pouy_om(ipou)%por(ipor) = pouy_om(ipou)%por(ipor) + poum_om(ipou)%por(ipor)
       end do 
       
-      if (time%end_mo == 1) then
       if (pco%water_allo%m == "y") then
         write (3411,*)time%day, time%mo, time%day_mo, time%yrc, ipou,          &
             pou(ipou)%name, poum_met(ipou)%duty_tot%duty, poum_met(ipou)%duty_tot%deliv
@@ -163,6 +163,8 @@
           end do
         end if
         
+      end if
+
         !! zero yearly POD and POR organic-mineral
         pouy_met(ipou)%duty_tot%duty = 0.
         pouy_met(ipou)%duty_tot%deliv = 0.
@@ -171,12 +173,11 @@
         do ipod = 1, pou(ipou)%pods
           pouy_om(ipou)%pod(ipod) = hz
           pouy_met(ipou)%pod(ipod)%duty = 0.
-          poum_met(ipou)%pod(ipod)%deliv = 0.
+          pouy_met(ipou)%pod(ipod)%deliv = 0.
         end do 
         do ipor = 1, pou(ipou)%pors
           pouy_om(ipou)%por(ipor) = hz
         end do 
-      end if
       end if     !! yearly print
 
       !! average annual print

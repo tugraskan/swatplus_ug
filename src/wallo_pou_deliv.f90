@@ -11,6 +11,7 @@
       use constituent_mass_module
       use organic_mineral_mass_module
       use soil_module
+      use basin_module, only: bsn_cc
       
       implicit none 
 
@@ -27,6 +28,7 @@
       real :: water_avail = 0.      !m3     |water still available for irrigating each hru
       real :: deliv = 0.            !m3     |total water delivered to irrigation use
       real :: rto = 0.              !ratio  |ratio of delivered vs amount in delivery object
+      real :: area_rto = 0.         !1/ha   |fraction of available nutrient mass per hectare
     
       !! iob is the POU number to deliver - irr delivers to all hrus with a demand
       iob = pou(ipou)%typ_num
@@ -40,6 +42,8 @@
             !! irrigate hru if amount water is available
             do ird = 1, pou(ipou)%irr%hru_num
                 j = pou(ipou)%irr%hru(ird)
+                !! keep the earlier user's irrigation on this field
+                if (wallo_delivered(j)) cycle
                 id = pou(ipou)%irr%dtbl_num(ird)
                 d_tbl => dtbl_lum(id)
                 call conditions (j, id)
@@ -47,23 +51,44 @@
                 call actions (j, iob, id)
                 pou(ipou)%demand = pou(ipou)%demand + irrig(j)%demand
             
-              !! check if total irrigation demand (m3) is greater than the daily duty (m3)
-              if (pou(ipou)%demand < pou(ipou)%rate_max * 86400.) then
-                  
-              !! check if water is available to meet the hru irrigation demand
-              if (irrig(j)%demand < wallo_avail%flo .and. irrig(j)%demand > 1.e-6) then
-                  
+              !! keep the daily duty limit and deliver any usable supply
+              if (pou(ipou)%demand < pou(ipou)%rate_max * 86400. .and.                 &
+                  wallo_avail%flo > 0. .and. irrig(j)%demand > 1.e-6) then
+
+                !! keep the full request in pou(ipou)%demand for output
+                water_avail = Min(irrig(j)%demand, wallo_avail%flo)
+                rto = water_avail / irrig(j)%demand
+                irrig(j)%applied = rto * irrig(j)%applied
+                irrig(j)%runoff = rto * irrig(j)%runoff
+                irrig(j)%demand = water_avail
+
                 !! keep sum of amount delivered (m3) for outputting
                 deliv = deliv + irrig(j)%demand
+                wallo_delivered(j) = .true.
                 
                 !! reset days since last irrigation
                 pcom(j)%days_irr = 1
                
-                !! subtract demand from available and add organics and minerals to the soil
+                !! add this field's share of the available nutrients to the top soil layer
                 rto = irrig(j)%demand / wallo_avail%flo
+                area_rto = rto / hru(j)%area_ha
+                soil1(j)%mn(1)%no3 = soil1(j)%mn(1)%no3 + area_rto * wallo_avail%no3
+                soil1(j)%mn(1)%nh4 = soil1(j)%mn(1)%nh4 + area_rto * wallo_avail%nh3
+                soil1(j)%mp(1)%lab = soil1(j)%mp(1)%lab + area_rto * wallo_avail%solp
+                soil1(j)%tot(1)%n = soil1(j)%tot(1)%n + area_rto * wallo_avail%orgn
+                soil1(j)%tot(1)%p = soil1(j)%tot(1)%p + area_rto * wallo_avail%sedp
+                if (bsn_cc%cswat == 0) then
+                  soil1(j)%hact(1)%n = soil1(j)%hact(1)%n + area_rto * wallo_avail%orgn
+                  soil1(j)%hact(1)%p = soil1(j)%hact(1)%p + area_rto * wallo_avail%sedp
+                else if (bsn_cc%cswat == 2) then
+                  soil1(j)%hs(1)%n = soil1(j)%hs(1)%n + area_rto * wallo_avail%orgn
+                  soil1(j)%hs(1)%p = soil1(j)%hs(1)%p + area_rto * wallo_avail%sedp
+                end if
+
+                !! keep the remaining water and mass available for the next field
+                water_avail = wallo_avail%flo - irrig(j)%demand
                 wallo_avail = (1. - rto) * wallo_avail
-                
-                !!add no3, nh4, solp, orgn, and orgp to soil1(j)
+                wallo_avail%flo = water_avail
                   
                 !! rtb salt: irrigation salt mass accounting
                 !if(cs_db%num_salts > 0) then
@@ -91,14 +116,14 @@
                 irrig(j)%applied = 0.
                 irrig(j)%eff = 0.
                 irrig(j)%demand = 0.
-              end if   !demand < available
-              end if   !total demand < daily duty
+              end if
               
-              !! set max rate for the day - convert to m3/s
-              poud_met(ipou)%duty_tot%duty = pou(ipou)%demand
-              poud_met(ipou)%duty_tot%deliv = deliv
-                
             end do     !ird loop
+
+            !! report actual delivery even when all fields were already served
+            poud_met(ipou)%duty_tot%duty = pou(ipou)%demand
+            poud_met(ipou)%duty_tot%deliv = deliv
+            poud_om(ipou)%pors = wallo_avail
             
             !! divert flow into the channel in sd_channel_control3
             case ("cha")

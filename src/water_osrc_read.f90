@@ -98,6 +98,7 @@
           end if
           
         end do   ! isrc = 1, imax
+        exit
       end do
       end if
       close(107)

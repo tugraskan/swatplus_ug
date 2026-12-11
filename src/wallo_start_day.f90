@@ -28,6 +28,9 @@
       integer :: iob = 0        !none       |current object number for decision table conditioning
       integer :: lev            !none       |level for concentration - typically only release at 1 level on a day
 
+      !! allow the first irrigation delivery to each field again today
+      if (allocated(wallo_delivered)) wallo_delivered = .false.
+
       !! allocate water (wallo_control) for all non-natural objects
       
       !! zero out the daily POD and POR organic-mineral for each POU
@@ -47,81 +50,6 @@
         end do
       end do   ! ipou = 1, db_mx%wallo_pou
       
-      !! Outside Source Objects - POD Objects - typically measured flow or SWAT+ output
-      do iosrc = 1, db_mx%out_src
-        lev = 1
-        osrc(iosrc)%wdraw = 0. !reset daily withdrawal for outside source
-        
-        !! use use constant, decision table, or recall object for to set the om conc for outside source water
-        select case (osrc(iosrc)%conc(lev)%org_min_typ)
-        case ("const")
-          iom = osrc(iosrc)%conc(lev)%om_num
-          outflo_om = osrc_om(iom)
-                
-        case ("dtbl")
-          !! decision table - outside source concentrations vary with flow conditions, seasons, etc
-          id = osrc(iosrc)%conc(lev)%om_num
-          d_tbl => dtbl_lum(id)
-          call conditions (j, id)
-          call actions (j, iob, id)
-          !! actions return the organic mineral number for outside source concentrations
-          outflo_om = osrc_om(iom)
-              
-        case ("recall")
-          !! use recall object for outside source concentrations
-          irec = osrc(iosrc)%conc(lev)%om_num
-          iom = recall_db(irec)%iorg_min
-          select case (recall(iom)%typ)
-          case (1)    !daily
-            outflo_om = recall(iom)%hd(time%day,time%yrs)
-          case (2)    !monthly
-            outflo_om = recall(iom)%hd(time%mo,time%yrs)
-          case (3)    !yearly
-            outflo_om = recall(iom)%hd(1,time%yrs)
-          case (4) !constant
-            outflo_om = exco(iom)
-          end select
-              
-        end select   ! osrc(iosrc)%conc(lev)%org_min_typ
-            
-        !! allocate and deliver water at start of day
-        ipod = osrc(iosrc)%wallo_pod
-        if (ipod > 0) then
-          call wallo_control(ipod)
-        end if
-      end do   ! iosrc = 1, db_mx%out_src
-                    
-      !! if the POU does not have any PODs (inflow is from a return) - just treat/use and return the water
-      do ipou = 1, db_mx%wallo_pou
-        if (pou(ipou)%pods == 0) then
-          select case (pou(ipou)%typ)
-            case ("wtp")
-              !! compute outflow and concentrations
-              call wallo_treatment (ipou)
-            case ("use")
-              !! compute outflow and concentrations
-              call wallo_use (ipou)
-            end select
-          !! return water to PORs
-          call wallo_return (ipou)
-        end if
-      end do
-              
-      !! allocate and deliver water at start of day for water tower storage
-      do istor = 1, db_mx%stor 
-        ipod = wtow(istor)%wallo_pod
-        if (ipod > 0) then
-          call wallo_control(ipod)
-        end if
-      end do
-          
-      !! allocate and deliver water at start of day for unlimited source PODs
-      do ipod = 1, db_mx%wallo_pod
-        if (pod(ipod)%typ == "unl") then
-          call wallo_control(ipod)
-        end if
-      end do
-          
       !! zero water allocation objects and set reset POU finishes to no
       
       !! set water allocation duty (right) and fractions from each POD and to each POR
@@ -202,6 +130,84 @@
         end if
       
       end do    !POU loop
+      
+      !! Outside Source Objects - POD Objects - typically measured flow or SWAT+ output
+      do iosrc = 1, db_mx%out_src
+        lev = 1
+        osrc(iosrc)%wdraw = 0. !reset daily withdrawal for outside source
+        
+        !! use use constant, decision table, or recall object for to set the om conc for outside source water
+        outflo_om = hz
+        select case (osrc(iosrc)%conc(lev)%org_min_typ)
+        case ("const")
+          iom = osrc(iosrc)%conc(lev)%om_num
+          if (iom > 0) then
+            outflo_om = osrc_om(iom)
+            outflo_om%flo = outflo_om%flo * 86400.  !m3/s to m3/d
+            call hyd_convert_conc_to_mass (outflo_om)
+          end if
+                
+        case ("dtbl")
+          !! no decision-table action currently selects an outside-source hydrograph
+
+        case ("recall")
+          irec = osrc(iosrc)%conc(lev)%om_num
+          if (irec > 0) then
+            iom = recall_db(irec)%iorg_min
+            if (iom > 0) then
+              select case (recall(iom)%typ)
+              case (1)    !daily
+                outflo_om = recall(iom)%hd(time%day,time%yrs)
+              case (2)    !monthly
+                outflo_om = recall(iom)%hd(time%mo,time%yrs)
+              case (3)    !yearly
+                outflo_om = recall(iom)%hd(1,time%yrs)
+              case (4)    !constant
+                outflo_om = recall(iom)%hd(1,1)
+              end select
+            end if
+          end if
+
+        end select   ! osrc(iosrc)%conc(lev)%org_min_typ
+            
+        !! allocate and deliver water at start of day
+        ipod = osrc(iosrc)%wallo_pod
+        if (ipod > 0) then
+          call wallo_control(ipod)
+        end if
+      end do   ! iosrc = 1, db_mx%out_src
+                    
+      !! if the POU does not have any PODs (inflow is from a return) - just treat/use and return the water
+      do ipou = 1, db_mx%wallo_pou
+        if (pou(ipou)%pods == 0) then
+          select case (pou(ipou)%typ)
+            case ("wtp")
+              !! compute outflow and concentrations
+              call wallo_treatment (ipou)
+            case ("use")
+              !! compute outflow and concentrations
+              call wallo_use (ipou)
+            end select
+          !! return water to PORs
+          call wallo_return (ipou)
+        end if
+      end do
+              
+      !! allocate and deliver water at start of day for water tower storage
+      do istor = 1, db_mx%stor 
+        ipod = wtow(istor)%wallo_pod
+        if (ipod > 0) then
+          call wallo_control(ipod)
+        end if
+      end do
+          
+      !! allocate and deliver water at start of day for unlimited source PODs
+      do ipod = 1, db_mx%wallo_pod
+        if (pod(ipod)%typ == "unl") then
+          call wallo_control(ipod)
+        end if
+      end do
+          
           
       return
       end subroutine wallo_start_day

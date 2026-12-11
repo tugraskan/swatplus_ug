@@ -760,6 +760,9 @@
         hwb_d(j)%pet = pet_day
         hwb_d(j)%qtile = qtile
         hwb_d(j)%irr = irrig(j)%applied
+        !! zero after use - water allocation can deliver after the hru is simulated, for use the next day
+        irrig(j)%applied = 0.
+        irrig(j)%runoff = 0.
         hwb_d(j)%surq_runon = ls_overq
         hwb_d(j)%latq_runon = latqrunon 
         hwb_d(j)%overbank = hru(j)%wet_obank_in

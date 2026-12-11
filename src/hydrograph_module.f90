@@ -182,6 +182,7 @@
         !hyd_output units are in mm and mg/L
         type (hyd_output) :: water              !irrigation water
       end type irrigation_water_transfer
+      logical, allocatable :: wallo_delivered(:)  !field has received water allocation irrigation today
       type (irrigation_water_transfer),dimension(:),allocatable:: irrig         !dimension by hru
       
       !! water allocation hydrographs

@@ -20,6 +20,7 @@
       integer :: ii = 0               !none       |hru counter
 
       imax = sp_ob%hru
+      allocate (wallo_delivered(0:imax), source=.false.)
       if (imax == 0) then
         allocate (hru(0:0))
         allocate (grwway_vel(0:0))

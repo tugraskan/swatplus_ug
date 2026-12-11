@@ -1,4 +1,4 @@
-      subroutine wallo_withdraw (ipod, ipou, ipou_seq)
+      subroutine wallo_withdraw (ipod, ipou, pod_num, osrc_avail)
       
       use water_allocation_module
       use hydrograph_module
@@ -12,8 +12,9 @@
 
       integer, intent (in) :: ipod        !point of diversion number
       integer, intent (in) :: ipou        !place of use number
-      integer, intent (in) :: ipou_seq    !sequential place of use number
-      integer :: pod_num                  !point of diversion number for each place of use number (ipou)
+      integer, intent (in) :: pod_num     !point of diversion number for each place of use number (ipou)
+      type (hyd_output), intent (in) :: osrc_avail  !daily outside source water and constituent mass
+      real :: osrc_wdraw = 0.        !m3         |volume to withdraw from an outside source
       integer :: pou_num                  !place of use number for each point of diversion number (ipou)
       integer :: j = 0              !none       |source (delivery) object number
       real :: res_min = 0.          !m3         |min reservoir volume for withdrawal
@@ -25,13 +26,10 @@
         
       !! POD (source) object number from POD object
       j = pod(ipod)%typ_num
-      !! POD number from delivery object, pou number from loop in wallo_control
-      pod_num = pod(ipod)%pou(ipou_seq)%pod_num
-      
       
       !! set the duty or compensation for the POD - if compensation, then duty is umet duty for the POU
       if (wallo_comp == "y") then
-        wdraw_max = pou(ipou)%pod(pod_num)%duty - poud_met(ipou)%pod(pod_num)%deliv
+        wdraw_max = poud_met(ipou)%duty_tot%duty - poud_met(ipou)%duty_tot%deliv
       else
         wdraw_max = pou(ipou)%pod(pod_num)%duty
       end if
@@ -45,19 +43,26 @@
       !! unlimited source - unlimited water, no constituents, no minimum storage/flow limits
       case ("unl")
         outflo_om = hz
-        outflo_om%flo = pou(ipou)%pod(pod_num)%frac * wdraw_max
+        if (wallo_comp == "y") then
+          !! a backup supplies unmet duty even when its regular fraction is zero
+          outflo_om%flo = wdraw_max
+        else
+          outflo_om%flo = pou(ipou)%pod(pod_num)%frac * wdraw_max
+        end if
         
       !! outside the basin source
       case ("osrc")
-        !! check if withdrawal takes storage below the minimum
-        if (osrc_om(j)%flo > 0.) then
-          outflo_om = osrc_om(j)
-          outflo_om%flo = pou(ipou)%pod(pod_num)%frac * osrc_om(j)%flo * 86400.  !m3/s to m3/d
-          !! convert concentration to mass
-          call hyd_convert_conc_to_mass (outflo_om)
-          osrc(j)%wdraw = osrc(j)%wdraw + osrc_om(j)%flo
+        !! use the source's fraction of daily flow for non-irrigation transfers
+        !! irrigation also limits withdrawal to the duty needed today
+        if (wallo_comp == "n" .and. osrc_avail%flo > 0.) then
+          osrc_wdraw = pou(ipou)%pod(pod_num)%frac * osrc_avail%flo
+          if (pou(ipou)%typ == "irr") osrc_wdraw = Min(osrc_wdraw, wdraw_max)
+          osrc_wdraw = Max(0., Min(osrc_wdraw, osrc_avail%flo - osrc(j)%wdraw))
+          outflo_om = (osrc_wdraw / osrc_avail%flo) * osrc_avail
+          outflo_om%flo = osrc_wdraw
+          osrc(j)%wdraw = osrc(j)%wdraw + osrc_wdraw
         end if
-      
+
       case ("wtow")
         wtow_min = pou(ipou)%pod(pod_num)%const_min * wtow_om_stor(j)%flo
         !! check if withdrawal takes storage below the minimum
@@ -73,14 +78,13 @@
       case ("cha")
         !! can't compensate for channel flow
         if (wallo_comp == "n") then
-          cha_min = pou(ipou)%pod(pod_num)%const_min  !m3 = m3/s * 86400s/d
-          !! don't divert when flow is below the minimum - cha_min
+          cha_min = Max(0., pou(ipou)%pod(pod_num)%const_min) * 86400.  !m3 = m3/s * 86400s/d
+          !! only divert the flow above the minimum
           if (ht2%flo > cha_min) then
-            rto = wdraw_max / ht2%flo
-            rto = Min(1., rto)
+            rto = Min(wdraw_max, ht2%flo - cha_min) / ht2%flo
             rto = Max(0., rto)
             outflo_om = rto * ht2
-            ht2%flo = (1. - rto) * ht2%flo
+            ht2 = (1. - rto) * ht2
           end if
         end if
           
@@ -139,7 +143,7 @@
       pou(ipou)%pod(pod_num)%fin = "y"
       
       !! add to total flow delivered and om withdrawal for the POU
-      poud_met(ipou)%pod(pod_num)%deliv = pou(ipou)%pod(pod_num)%deliv + outflo_om%flo
+      poud_met(ipou)%pod(pod_num)%deliv = poud_met(ipou)%pod(pod_num)%deliv + outflo_om%flo
       poud_met(ipou)%duty_tot%deliv = poud_met(ipou)%duty_tot%deliv + outflo_om%flo
       poud_om(ipou)%pors = poud_om(ipou)%pors + outflo_om
       
